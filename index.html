@@ -115,6 +115,36 @@ ul.rules { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; }
 .quick { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
 .quick label { display: grid; gap: 4px; font-size: .8rem; color: var(--muted); flex: 1 1 200px; }
 
+/* Hero status (tampilan baru) */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; }
+.ring { width: 118px; height: 118px; position: relative; flex-shrink: 0; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring .track { stroke: color-mix(in srgb, var(--tone, var(--suci)) 18%, transparent); }
+.ring .bar { stroke: var(--tone, var(--suci)); transition: stroke-dashoffset .6s ease; }
+.ring .mid { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.05; }
+.ring .mid b { font-family: var(--font-display); font-size: 1.9rem; color: var(--tone, var(--suci)); }
+.ring .mid span { font-size: .7rem; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+@media (max-width: 380px) { .ring { width: 92px; height: 92px; } .ring .mid b { font-size: 1.5rem; } }
+.strip { display: grid; gap: 6px; }
+.strip .lane { position: relative; height: 18px; border-radius: 9px; background: color-mix(in srgb, var(--surface) 70%, var(--line)); overflow: hidden; }
+.strip .lane span { position: absolute; top: 0; bottom: 0; }
+.strip .lane .today { width: 2px; background: var(--ink); z-index: 2; }
+.strip .lbl { display: flex; justify-content: space-between; font-family: var(--font-data); font-size: .7rem; color: var(--muted); }
+.card.alarm { border-color: color-mix(in srgb, var(--haid) 45%, var(--line)); background: linear-gradient(0deg, var(--surface), var(--surface)); }
+.alarm-top { display: flex; gap: 14px; align-items: center; }
+.bell { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--haid-soft); color: var(--haid); flex-shrink: 0; }
+.bell svg { width: 24px; height: 24px; }
+.countdown { font-family: var(--font-display); font-size: 1.7rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.alarm-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.alarm-list li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: .85rem; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.alarm-modal { text-align: center; display: grid; gap: 12px; justify-items: center; }
+.alarm-modal .bell { width: 64px; height: 64px; border-radius: 20px; }
+@media (prefers-reduced-motion: no-preference) { .ringing .bell { animation: ring .9s ease-in-out infinite; } @keyframes ring { 0%,100% { transform: rotate(0); } 20% { transform: rotate(-14deg); } 40% { transform: rotate(12deg); } 60% { transform: rotate(-8deg); } 80% { transform: rotate(5deg); } } }
+.card { box-shadow: 0 1px 0 rgba(35, 29, 42, .03); }
+.card > h3:first-child { display: flex; align-items: center; gap: 8px; }
+.tab[aria-selected="true"] svg { background: var(--haid-soft); color: var(--accent); border-radius: 999px; padding: 3px 14px; width: 52px; height: 30px; box-sizing: border-box; }
+.brand-date { font-size: .78rem; color: var(--muted); }
+
 /* Buttons & forms */
 .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 14px; font-weight: 600; cursor: pointer; display: inline-flex; gap: 8px; align-items: center; justify-content: center; }
 .btn:hover { border-color: var(--muted); }
@@ -220,7 +250,7 @@ details.guide[open] summary { margin-bottom: 8px; }
 <div class="app">
   <header class="top">
     <h1 class="brand">Catatan Haid<small>Haid · Nifas · Istihadhah — mazhab Syafi'i</small></h1>
-    <div class="sync" id="sync" data-s="wait"><i></i><span>Memuat catatan…</span></div>
+    <div style="display:grid;gap:2px;justify-items:end"><div class="brand-date" id="brandDate"></div><div class="sync" id="sync" data-s="wait"><i></i><span>Memuat catatan…</span></div></div>
   </header>
 
   <div class="banner" id="demoBanner" hidden>
@@ -1069,11 +1099,164 @@ RULES.mutahayyirah = [
 function render() {
   analyze();
   renderHariIni(); renderCatatan(); renderKalender(); renderHukum(); renderLainnya();
+  scheduleAlarms();
+  try {
+    const hij = new Intl.DateTimeFormat('id-u-ca-islamic-umalqura', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+    document.getElementById('brandDate').textContent = fmtDate(Date.now()) + ' · ' + hij;
+  } catch (e) { document.getElementById('brandDate').textContent = fmtDate(Date.now()); }
 }
 
 function refHtml(ref) {
   if (!ref) return '';
   return '<div class="ref">Rujukan: ' + esc(ref.src) + (ref.bait && ref.bait !== '-' ? ' · Bait-Bait Haid ' + esc(ref.bait) : '') + '</div>';
+}
+
+// ---------------- Alarm istihadhah ----------------
+// Titik-titik waktu ke depan yang mengubah hukum: masuknya waktu haid di tengah istihadhah,
+// selesainya masa haid sesuai adat (waktu mandi), dan batas 15 hari.
+function computeAlarms(st) {
+  const now = R.now, out = [];
+  const open = R.bloods.find(b => b.open);
+  const add = (time, kind, title, text) => { if (time > now && time < now + 60 * D && !out.some(a => Math.abs(a.time - time) < MIN)) out.push({ id: kind + '-' + Math.round(time / MIN), time, kind, title, text }); };
+  if (open && st.t === 'istihadhah') {
+    const lastH = R.periods.filter(p => p.type === 'haid' && p.end <= open.s + MIN).pop();
+    if (lastH && lastH.end + F > now && lastH.end + F > open.s) {
+      add(lastH.end + F, 'haid', 'Masuk waktu haid', 'Masa suci sudah genap 15 hari. Bila darah masih keluar, mulai saat ini dihukumi haid: tinggalkan shalat dan puasa. Bila darah sesudahnya tidak sampai 24 jam, itu bukan haid dan shalatnya diqadha.');
+    } else {
+      const nx = R.forecast.find(p => p.start > now);
+      if (nx) add(nx.start, 'haid', 'Masuk waktu haid sesuai adat', 'Menurut adat, mulai saat ini dihukumi haid selama darah masih keluar: tinggalkan shalat dan puasa. Haidnya ' + fmtDur(nx.haid) + ', sampai ' + fmtDT(nx.end) + '.');
+    }
+  }
+  if (st.t === 'haid' && st.item && st.item.mustahadhah) {
+    const m = R.allEvents.find(e => e.kind === 'mandi' && e.time > now);
+    if (m) add(m.time, 'mandi', 'Masa haid selesai', 'Masa haid sesuai adat sudah selesai. Segera mandi, lalu shalat. Darah sesudahnya istihadhah.');
+  }
+  if ((st.t === 'haid' || st.t === 'naqa') && st.item && st.item.provisional && !st.item.mustahadhah && st.item.start) {
+    add(st.item.start + F, 'batas', 'Batas 15 hari 15 malam', 'Bila darah masih keluar sampai saat ini, berarti istihadhah: haidnya dikembalikan ke adat. Mandi lalu shalat.');
+  }
+  for (const e of R.allEvents) if (e.kind === 'mandi' && e.time > now && e.text.indexOf('Siklus pertama') === 0) add(e.time, 'mandi', 'Waktu mandi (15 hari)', e.text);
+  return out.sort((a, b) => a.time - b.time);
+}
+function fmtCountdown(ms) {
+  if (ms <= 0) return 'sekarang';
+  const d = Math.floor(ms / D), h = Math.floor(ms % D / H), m = Math.floor(ms % H / MIN), s = Math.floor(ms % MIN / 1000);
+  return (d ? d + ' hari ' : '') + (d || h ? h + ' jam ' : '') + m + ' mnt' + (d ? '' : ' ' + pad(s) + ' dtk');
+}
+const BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+function gcalLink(a) {
+  const z = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('Catatan Haid: ' + a.title) + '&dates=' + z(a.time) + '/' + z(a.time + 30 * MIN) + '&details=' + encodeURIComponent(a.text + '\n\nDari aplikasi Catatan Haid (mazhab Syafi\'i).');
+}
+function icsFor(list) {
+  const z = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const escI = s => String(s).replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Catatan Haid//ID', 'CALSCALE:GREGORIAN'].concat(...list.map(a => [
+    'BEGIN:VEVENT', 'UID:' + a.id + '@catatan-haid', 'DTSTAMP:' + z(Date.now()), 'DTSTART:' + z(a.time), 'DTEND:' + z(a.time + 30 * MIN),
+    'SUMMARY:' + escI('Catatan Haid: ' + a.title), 'DESCRIPTION:' + escI(a.text),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + escI(a.title), 'TRIGGER:-PT30M', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + escI(a.title), 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT'])).concat(['END:VCALENDAR']).join('\r\n');
+}
+const inClaude = !!(window.claude && typeof window.claude.use === 'function');
+function notifState() { try { return 'Notification' in window ? Notification.permission : 'unsupported'; } catch (e) { return 'unsupported'; } }
+function alarmCardHtml(alarms) {
+  if (!alarms.length) return '';
+  const a = alarms[0], ns = notifState();
+  return '<div class="card alarm"><div class="alarm-top"><div class="bell">' + BELL + '</div><div style="min-width:0"><h3>Alarm berikutnya · ' + esc(a.title) + '</h3>' +
+    '<div class="countdown" id="cdown" data-t="' + a.time + '">' + fmtCountdown(a.time - Date.now()) + '</div>' +
+    '<div class="small muted">' + esc(fmtDT(a.time)) + '</div></div></div>' +
+    '<p class="small" style="margin:0">' + esc(a.text) + '</p>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+    (ns === 'default' && !inClaude ? '<button class="btn primary sm" id="aNotif" type="button">Aktifkan notifikasi</button>' : '') +
+    '<a class="btn sm" href="' + esc(gcalLink(a)) + '" target="_blank" rel="noopener">Pasang di Google Calendar</a>' +
+    (!inClaude ? '<button class="btn sm" id="aIcs" type="button">Simpan ke kalender HP (.ics)</button>' : '') +
+    '</div>' +
+    (alarms.length > 1 ? '<ul class="alarm-list">' + alarms.slice(1, 4).map(x => '<li><span>' + esc(x.title) + '</span><span class="muted">' + esc(fmtDT(x.time)) + '</span></li>').join('') + '</ul>' : '') +
+    '<p class="small muted" style="margin:0">' + (ns === 'granted' && !inClaude ? 'Notifikasi aktif selama aplikasi ini terbuka di HP. ' : 'Alarm berbunyi selama aplikasi ini terbuka. ') + 'Agar tetap berbunyi walau aplikasi ditutup, pasang juga di kalender.</p></div>';
+}
+function bindAlarmCard(root, alarms) {
+  const n = root.querySelector('#aNotif');
+  if (n) n.onclick = () => { try { Notification.requestPermission().then(p => { toast(p === 'granted' ? 'Notifikasi diaktifkan' : 'Notifikasi tidak diizinkan'); renderHariIni(); }); } catch (e) { toast('Browser ini tidak mendukung notifikasi'); } };
+  const i = root.querySelector('#aIcs');
+  if (i) i.onclick = () => {
+    try {
+      const blob = new Blob([icsFor(alarms)], { type: 'text/calendar' });
+      const u = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = u; a.download = 'alarm-catatan-haid.ics'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 4000);
+      toast('Berkas kalender diunduh. Buka untuk menambahkan alarm.');
+    } catch (e) { toast('Gagal membuat berkas kalender'); }
+  };
+}
+// Penjadwal: membunyikan alarm saat waktunya tiba selama aplikasi terbuka
+const FIRED_KEY = 'catatan-haid-alarm';
+let alarmTimers = [];
+function firedGet() { try { return JSON.parse(localStorage.getItem(FIRED_KEY) || '[]'); } catch (e) { return []; } }
+function firedAdd(id) { try { const f = firedGet().slice(-50); f.push(id); localStorage.setItem(FIRED_KEY, JSON.stringify(f)); } catch (e) { /* abaikan */ } }
+function scheduleAlarms() {
+  alarmTimers.forEach(clearTimeout); alarmTimers = [];
+  if (demo) return;
+  const st = currentStatus();
+  const list = computeAlarms(st);
+  for (const a of list) {
+    const wait = a.time - Date.now();
+    if (wait < 2147483000) alarmTimers.push(setTimeout(() => fireAlarm(a), Math.max(0, wait)));
+  }
+}
+function beep() {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+    const ctx = new C(); let t = ctx.currentTime;
+    for (let k = 0; k < 3; k++) { [880, 660].forEach((f, j) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; o.connect(g); g.connect(ctx.destination); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .28); o.start(t); o.stop(t + .3); t += .32; }); t += .25; }
+  } catch (e) { /* abaikan */ }
+}
+function fireAlarm(a) {
+  if (firedGet().includes(a.id)) return;
+  firedAdd(a.id);
+  render();
+  beep();
+  try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 600]); } catch (e) { /* abaikan */ }
+  try { if (notifState() === 'granted' && !inClaude) new Notification('Catatan Haid: ' + a.title, { body: a.text, tag: a.id, requireInteraction: true }); } catch (e) { /* abaikan */ }
+  openSheet('<div class="alarm-modal ringing"><div class="bell">' + BELL + '</div><h2>' + esc(a.title) + '</h2><div class="small muted">' + esc(fmtDT(a.time)) + '</div><p style="margin:0">' + esc(a.text) + '</p>' +
+    '<p class="small muted" style="margin:0">Cek dengan kapas: masih ada bercak berarti darah masih keluar.</p>' +
+    '<div class="acts" style="justify-content:center"><button class="btn" id="alStop" type="button">Darah sudah berhenti</button><button class="btn primary" id="alOk" type="button">Mengerti</button></div></div>', sh => {
+    sh.querySelector('#alOk').onclick = closeSheet;
+    sh.querySelector('#alStop').onclick = () => { closeSheet(); openStop(Date.now()); };
+  });
+}
+setInterval(() => {
+  const c = document.getElementById('cdown'); if (!c) return;
+  const left = +c.dataset.t - Date.now(); c.textContent = fmtCountdown(left);
+}, 1000);
+
+// Cincin kemajuan dan pita linimasa
+function ringFor(st, nextAlarm) {
+  const now = R.now, it = st.item;
+  if (!it || !it.start) return null;
+  if (nextAlarm && nextAlarm.time > it.start) {
+    const p = (now - it.start) / (nextAlarm.time - it.start);
+    const left = nextAlarm.time - now;
+    return { p, big: left >= D ? Math.ceil(left / D) : Math.ceil(left / H), small: left >= D ? 'hari lagi' : 'jam lagi' };
+  }
+  const days = Math.max(1, Math.ceil((now - it.start) / D));
+  if (st.t === 'haid' || st.t === 'nifas' || st.t === 'naqa') { const lim = st.t === 'nifas' ? 60 : 15; return { p: (now - it.start) / (lim * D), big: days, small: 'hari ke' }; }
+  const suci = R.adat.suci ? R.adat.suci.value : 15 * D;
+  return { p: (now - it.start) / suci, big: days, small: 'hari suci' };
+}
+function ringHtml(r) {
+  if (!r) return '';
+  const C = 2 * Math.PI * 42, p = Math.max(0, Math.min(1, r.p));
+  return '<div class="ring" aria-hidden="true"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42" fill="none" stroke-width="9"/><circle class="bar" cx="50" cy="50" r="42" fill="none" stroke-width="9" stroke-linecap="round" stroke-dasharray="' + C.toFixed(1) + '" stroke-dashoffset="' + (C * (1 - p)).toFixed(1) + '"/></svg><div class="mid">' + (r.small === 'hari ke' ? '<span>hari ke</span><b>' + r.big + '</b>' : '<b>' + r.big + '</b><span>' + esc(r.small) + '</span>') + '</div></div>';
+}
+function stripHtml() {
+  const now = R.now, a = startOfDay(now) - 30 * D, b = startOfDay(now) + 31 * D, span = b - a;
+  const pcs = piecesIn(a, b).filter(p => p.s < now + MIN);
+  const preds = R.forecast.filter(p => p.end > now && p.start < b);
+  const pos = t => ((t - a) / span * 100).toFixed(2) + '%';
+  const wid = (s, e) => Math.max(.6, (e - s) / span * 100).toFixed(2) + '%';
+  return '<div class="strip" aria-label="Pita 30 hari ke belakang dan 30 hari ke depan"><div class="lane">' +
+    pcs.map(p => '<span class="t-' + p.type + '" style="left:' + pos(p.s) + ';width:' + wid(p.s, p.e) + '"></span>').join('') +
+    preds.map(p => { const s = Math.max(p.start, now); return '<span class="t-pred" style="left:' + pos(s) + ';width:' + wid(s, Math.min(p.end, b)) + '"></span>'; }).join('') +
+    '<span class="today" style="left:' + pos(now) + '"></span></div><div class="lbl"><span>' + esc(fmtDate(a, false)) + '</span><span>hari ini</span><span>' + esc(fmtDate(b - D, false)) + '</span></div></div>';
 }
 
 function renderHariIni() {
@@ -1088,13 +1271,19 @@ function renderHariIni() {
     else since = 'Sejak ' + fmtDT(it.start) + ' · berjalan ' + fmtDur(now - it.start);
   } else since = 'Belum ada haid yang tercatat.';
   const provisional = it.provisional || it.pending;
+  const alarms = computeAlarms(st);
+  const ring = ringFor(st, alarms[0]);
   let h = '<div class="status" data-t="' + st.t + '">' +
+    '<div class="hero"><div style="display:grid;gap:6px;min-width:0">' +
     '<h3>Keadaan sekarang · ' + esc(fmtDT(now)) + '</h3>' +
     '<div class="label">' + LABEL[st.t] + (it.early ? ' (belum pasti)' : '') + '</div>' +
     '<div class="since">' + esc(since) + '</div>' +
-    (provisional ? '<div><span class="pill prov">Sementara, bisa berubah sesuai darah berikutnya</span></div>' : '') +
+    (provisional ? '<div><span class="pill prov">Sementara, bisa berubah</span></div>' : '') +
+    '</div>' + ringHtml(ring) + '</div>' +
+    stripHtml() +
     (it.reason ? '<p class="small" style="margin:0">' + esc(it.reason) + '</p>' + refHtml(it.ref) : '') +
     '</div>';
+  h += alarmCardHtml(alarms);
 
   // aksi cepat
   h += '<div class="card"><h3>' + (open ? 'Darah sedang keluar sejak ' + esc(fmtDT(open.s)) : 'Catat darah') + '</h3>' +
@@ -1129,6 +1318,7 @@ function renderHariIni() {
 
   h += '<div class="card"><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" id="qAdd" type="button">Catat haid yang sudah lewat</button><button class="btn" id="qBirth" type="button">Catat melahirkan / keguguran</button></div></div>';
   el.innerHTML = h;
+  bindAlarmCard(el, alarms);
 
   const on = (id, fn) => { const b = document.getElementById(id); if (b) b.onclick = fn; };
   on('qStartNow', () => {
