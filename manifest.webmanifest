@@ -1,0 +1,25 @@
+{
+  "id": "./",
+  "name": "Catatan Haid",
+  "short_name": "Catatan Haid",
+  "description": "Pencatat haid, nifas dan istihadhah menurut mazhab Syafi'i, lengkap dengan hukum, waktu mandi, qadha shalat, prediksi dan alarm.",
+  "lang": "id",
+  "dir": "ltr",
+  "start_url": "./?sumber=aplikasi",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f4f8",
+  "theme_color": "#7a2e55",
+  "categories": ["health", "lifestyle", "education"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Hari ini", "url": "./#hariini", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Kalender", "url": "./#kalender", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

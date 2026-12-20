@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}</style>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#7a2e55">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Catatan Haid">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 </head>
 <body>
 <title>Catatan Haid</title>
@@ -1215,7 +1222,15 @@ function fireAlarm(a) {
   render();
   beep();
   try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 600]); } catch (e) { /* abaikan */ }
-  try { if (notifState() === 'granted' && !inClaude) new Notification('Catatan Haid: ' + a.title, { body: a.text, tag: a.id, requireInteraction: true }); } catch (e) { /* abaikan */ }
+  if (notifState() === 'granted' && !inClaude) {
+    const title = 'Catatan Haid: ' + a.title, opts = { body: a.text, tag: a.id, requireInteraction: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', vibrate: [400, 200, 400] };
+    // Chrome Android hanya menampilkan notifikasi lewat service worker
+    const viaPage = () => { try { new Notification(title, opts); } catch (e) { /* abaikan */ } };
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts)).catch(viaPage);
+      else viaPage();
+    } catch (e) { viaPage(); }
+  }
   openSheet('<div class="alarm-modal ringing"><div class="bell">' + BELL + '</div><h2>' + esc(a.title) + '</h2><div class="small muted">' + esc(fmtDT(a.time)) + '</div><p style="margin:0">' + esc(a.text) + '</p>' +
     '<p class="small muted" style="margin:0">Cek dengan kapas: masih ada bercak berarti darah masih keluar.</p>' +
     '<div class="acts" style="justify-content:center"><button class="btn" id="alStop" type="button">Darah sudah berhenti</button><button class="btn primary" id="alOk" type="button">Mengerti</button></div></div>', sh => {
@@ -1709,5 +1724,6 @@ initStore();
 })();
 </script>
 
+<script>if ("serviceWorker" in navigator) { window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); }); }</script>
 </body>
 </html>
